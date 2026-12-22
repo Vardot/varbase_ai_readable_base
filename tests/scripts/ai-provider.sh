@@ -1,5 +1,5 @@
 # The default AI provider for the varbase-e2e CI job, sourced after
-# site:install with $DRUSH and $_BUILD_DIR set. The same file in every
+# the install with $DR, $DEVAL and $_BUILD_DIR set. The same file in every
 # varbase_ai_* project: copy it unchanged.
 #
 # Drupal CMS AI sets up an amazee.ai trial. When amazee.ai cannot be reached,
@@ -11,13 +11,13 @@
 if [ -n "$AMAZEE_UNREACHABLE" ]; then echo "127.0.0.1 api.amazee.ai" >> /etc/hosts; fi
 
 ai_default() {
-  $DRUSH php:eval "echo \Drupal::config('ai.settings')->get('default_providers.$1.provider_id');"
+  $DEVAL "echo \Drupal::config('ai.settings')->get('default_providers.$1.provider_id');"
 }
 
 # The trial signup can fail for a moment on amazee.ai's side: three tries.
 for try in 1 2 3; do
-  $DRUSH recipe "$_BUILD_DIR/recipes/${PROVIDER_RECIPE:-drupal_cms_ai}" -y
-  $DRUSH cache:rebuild
+  $DR recipe "$_BUILD_DIR/recipes/${PROVIDER_RECIPE:-drupal_cms_ai}"
+  $DR cache:rebuild
   if [ -n "$(ai_default chat)" ] && [ -n "$(ai_default embeddings)" ]; then break; fi
   if [ "$try" -lt 3 ]; then sleep 30; fi
 done
@@ -31,11 +31,11 @@ if [ -z "$AI_PROVIDER" ] || [ -z "$(ai_default embeddings)" ]; then
   # Echo lives in the AI module's tests folder.
   chmod u+w "$_BUILD_DIR/web/sites/default" "$_BUILD_DIR/web/sites/default/settings.php"
   echo "\$settings['extension_discovery_scan_tests'] = TRUE;" >> "$_BUILD_DIR/web/sites/default/settings.php"
-  $DRUSH cache:rebuild
-  $DRUSH pm:enable ai_test -y
+  $DR cache:rebuild
+  $DEVAL '\Drupal::service("module_installer")->install(array_merge(...array_map(fn($a) => explode(",", $a), array_slice($argv, 2))));' ai_test
   # The operations amazee.ai sets up. Not moderation: Echo flags everything.
-  $DRUSH php:eval '$c = \Drupal::configFactory()->getEditable("ai.settings"); foreach (["chat", "chat_with_tools", "chat_with_structured_response", "chat_with_complex_json", "chat_with_image_vision", "translate_text", "embeddings", "text_to_image"] as $op) { $c->set("default_providers.$op", ["provider_id" => "echoai", "model_id" => "gpt-test"]); } $c->save();'
-  $DRUSH cache:rebuild
+  $DEVAL '$c = \Drupal::configFactory()->getEditable("ai.settings"); foreach (["chat", "chat_with_tools", "chat_with_structured_response", "chat_with_complex_json", "chat_with_image_vision", "translate_text", "embeddings", "text_to_image"] as $op) { $c->set("default_providers.$op", ["provider_id" => "echoai", "model_id" => "gpt-test"]); } $c->save();'
+  $DR cache:rebuild
   AI_PROVIDER=$(ai_default chat)
   if [ "$AI_PROVIDER" != "echoai" ]; then echo "Could not set up the Echo test provider."; return 1; fi
   export CUCUMBER_TAGS="(${CUCUMBER_TAGS:-not @wip}) and not @live-ai"

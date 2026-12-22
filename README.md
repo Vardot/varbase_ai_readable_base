@@ -3,6 +3,8 @@
 # Varbase AI Readable Base
 [![Varbase AI Readable Base](https://img.shields.io/badge/Varbase%20AI%20Readable%20Base-1.0.1-0d6efc?labelColor=001d38&style=flat-square)](https://www.drupal.org/project/varbase_ai_readable_base)
 
+> **1.1.x is the Drupal 12 line** (`1.1.x-dev`, no release yet). It supports Drupal 12 only. Drupal 11 sites update to 1.0.x first, upgrade to Drupal 12, then move to 1.1.x.
+
 A Drupal recipe that makes a Varbase 11 site readable by AI tools. It serves
 [`/llms.txt`](https://llmstxt.org), built from the site name, slogan, main menu and footer menu, and a Markdown
 version of every content item and taxonomy term, at `<path>.md` or for a request sent with `Accept: text/markdown`.

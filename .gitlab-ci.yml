@@ -10,8 +10,13 @@ stages:
   - test
 
 variables:
-  # Drupal 11.4.0 released 2026-07-01; pinned templates ref $CORE_STABLE is still 11.3.
-  DRUPAL_CORE: "11.4.11"
+  # The Drupal 12 host is the varbase_project!173 branch until it is merged;
+  # then back to `composer create-project drupal/varbase_project:11.1.x-dev`.
+  # The Drupal Lenient plugin is loaded globally before the first resolve, as
+  # in the varbase_project CI: a project plugin loads too late.
+  VARBASE_PROJECT_GIT: "https://git.drupalcode.org/project/varbase_project.git"
+  VARBASE_PROJECT_REF: "3638923-switch-to-drupal-12"
+  DRUPAL_CORE: "12.0.1"
   IGNORE_PROJECT_DRUPAL_CORE_VERSION: "1"
   COMPOSER_ALLOW_SUPERUSER: "1"
   COMPOSER_MEMORY_LIMIT: "-1"
@@ -58,6 +63,8 @@ validate:yaml-lint:
 # AI module's Echo test provider and skips the scenarios tagged @live-ai.
 .varbase-e2e:
   stage: test
+  # Non-blocking until the 11.1.x tree is merged.
+  allow_failure: true
   needs: []
   image: registry.gitlab.com/drupal-infrastructure/drupalci/drupalci-environments/php-8.5-ubuntu-apache:production
   services:
@@ -88,7 +95,7 @@ validate:yaml-lint:
     # Recipes applied before this one, in apply order; en:<module> enables a module.
     BEFORE_RECIPES: ""
     # The Varbase Starter dev line carries the search view fix for Drupal CMS Search 2.2.7.
-    EXTRA_PACKAGES: "drupal/varbase_starter:1.0.x-dev"
+    EXTRA_PACKAGES: "drupal/varbase_starter:2.0.x-dev"
     DRUPAL_CMS_TELEMETRY: "0"
   artifacts:
     when: on_failure
@@ -113,8 +120,13 @@ validate:yaml-lint:
     # Varbase resizes images with ImageMagick; the image has no convert binary.
     - '[ -z "$APT_PACKAGES" ] || apt-get install -y -qq $APT_PACKAGES'
     # Varbase 11 with this recipe from the checkout.
-    - composer create-project "drupal/varbase_project:~11.0.0" $_BUILD_DIR --no-interaction --no-progress --no-install
+    - git clone --depth 1 --branch "$VARBASE_PROJECT_REF" "$VARBASE_PROJECT_GIT" $_BUILD_DIR && composer global config --no-interaction allow-plugins.mglaman/composer-drupal-lenient true && composer global require --no-interaction --no-progress mglaman/composer-drupal-lenient:^2.0
     - cd $_BUILD_DIR
+    # CI only, temporary: Recipe Installer Kit 1.0.4 requires Drush ^13, which does
+    # not install on Drupal 12; resolve it from upstream MR !26 (#3574343) until
+    # that is merged and released.
+    - composer config repositories.recipe-installer-kit-mr26 vcs https://git.drupalcode.org/issue/recipe_installer_kit-3574343.git
+    - composer require --no-update "drupal/recipe_installer_kit:dev-3574343-allow-drush-15-for#45cdcf07b1b6bdd2aeebc19ec7e17b48498dbc70 as 1.0.4"
     - composer config minimum-stability dev
     - composer config prefer-stable true
     - composer config allow-plugins true -n
@@ -123,29 +135,35 @@ validate:yaml-lint:
     - composer config --json extra.drupal-recipe-unpack.ignore "[${IGNORE%,}]"
     - composer config repositories.recipe '{"type":"path","url":"'"$CI_PROJECT_DIR"'","options":{"symlink":false}}'
     - composer require "drupal/$RECIPE:*@dev" $EXTRA_PACKAGES --with-all-dependencies --no-interaction --no-progress
-    - DRUSH="$_BUILD_DIR/$(composer config bin-dir)/drush --root=$_BUILD_DIR/web"
+    # Drupal 12 has no Drush: core's dr, and tests/scripts/dr-eval.php for the API.
+    - export DRUPAL_ROOT="$_BUILD_DIR/web"
+    - DEVAL="php $CI_PROJECT_DIR/tests/scripts/dr-eval.php"
+    # Recipes are applied with core's `dr` on Drupal 12.
+    - DR="$_BUILD_DIR/$(composer config bin-dir)/dr"
     - mkdir -p web/sites/default/files && chmod -R 777 web/sites/default/files
     - rm -rf /var/www/html && ln -s $_BUILD_DIR/web /var/www/html
-    - $DRUSH site:install varbase --db-url=mysql://$MYSQL_USER:$MYSQL_PASSWORD@database/$MYSQL_DATABASE --account-name=webmaster --account-pass=$LOGIN_PASS --site-name="Varbase AI Readable Base CI" --locale=en install_configure_form.enable_update_status_emails=NULL -y
+    - $DR install varbase --password=$LOGIN_PASS --site-name="Varbase AI Readable Base CI" --langcode=en
+    # dr install names user 1 "admin".
+    - $DEVAL '$u = \Drupal\user\Entity\User::load(1); $u->setUsername($argv[2]); if (!empty($argv[3])) { $u->setEmail($argv[3]); } $u->save();' webmaster
     # The README's settings.php line: Fast 404 lets /llms.txt through.
     - echo "\$settings['fast404_exts'] = '/^(?!\/robots)^(?!\/llms\.txt\$)^(?!\/system\/files).*\.(txt|png|gif|jpe?g|css|js|ico|swf|flv|cgi|bat|pl|dll|exe|asp)\$/i';" >> web/sites/default/settings.php
     # Varbase's form protection and login flood limits, off for the robot.
-    - $DRUSH pm:uninstall antibot -y || true
-    - $DRUSH config:set honeypot.settings time_limit 0 -y || true
-    - $DRUSH config:set user.flood ip_limit 1000000 -y
-    - $DRUSH config:set user.flood user_limit 1000000 -y
+    - $DEVAL '\Drupal::service("module_installer")->uninstall(array_slice($argv, 2));' antibot || true
+    - $DEVAL '\Drupal::configFactory()->getEditable($argv[2])->set($argv[3], json_decode($argv[4]) ?? $argv[4])->save();' honeypot.settings time_limit 0 || true
+    - $DEVAL '\Drupal::configFactory()->getEditable($argv[2])->set($argv[3], json_decode($argv[4]) ?? $argv[4])->save();' user.flood ip_limit 1000000
+    - $DEVAL '\Drupal::configFactory()->getEditable($argv[2])->set($argv[3], json_decode($argv[4]) ?? $argv[4])->save();' user.flood user_limit 1000000
     # One testing user per Varbase editorial role, named after the role.
-    - for role in content_editor content_admin seo_admin site_admin; do $DRUSH user:create $role --mail=$role@example.test --password=$LOGIN_PASS; $DRUSH user:role:add $role $role; done
-    - $DRUSH user:create authenticated_user --mail=authenticated_user@example.test --password=$LOGIN_PASS
-    - if [ -n "$NO_PROVIDER_MESSAGE" ]; then ! $DRUSH recipe $_BUILD_DIR/recipes/$RECIPE -y > /tmp/no-provider.log 2>&1 && grep -q "$NO_PROVIDER_MESSAGE" /tmp/no-provider.log && echo "Stopped without a provider, as expected."; fi
+    - for role in content_editor content_admin seo_admin site_admin; do $DEVAL '\Drupal\user\Entity\User::create(["name" => $argv[2], "mail" => $argv[3], "pass" => $argv[4], "status" => 1])->save();' $role $role@example.test $LOGIN_PASS; $DEVAL '$u = user_load_by_name($argv[3]); $u->addRole($argv[2]); $u->save();' $role $role; done
+    - $DEVAL '\Drupal\user\Entity\User::create(["name" => $argv[2], "mail" => $argv[3], "pass" => $argv[4], "status" => 1])->save();' authenticated_user authenticated_user@example.test $LOGIN_PASS
+    - if [ -n "$NO_PROVIDER_MESSAGE" ]; then ! $DR recipe $_BUILD_DIR/recipes/$RECIPE > /tmp/no-provider.log 2>&1 && grep -q "$NO_PROVIDER_MESSAGE" /tmp/no-provider.log && echo "Stopped without a provider, as expected."; fi
     # amazee.ai through Drupal CMS AI, or the Echo test provider when amazee.ai cannot be reached.
     - . "$CI_PROJECT_DIR/tests/scripts/ai-provider.sh"
-    - for r in $BEFORE_RECIPES; do case $r in en:*) $DRUSH pm:enable "${r#en:}" -y;; tests/*) $DRUSH recipe "$CI_PROJECT_DIR/$r" -y;; *) $DRUSH recipe "$_BUILD_DIR/recipes/$r" -y;; esac; $DRUSH cache:rebuild; done
+    - for r in $BEFORE_RECIPES; do case $r in en:*) $DEVAL '\Drupal::service("module_installer")->install(array_merge(...array_map(fn($a) => explode(",", $a), array_slice($argv, 2))));' "${r#en:}";; tests/*) $DR recipe "$CI_PROJECT_DIR/$r";; *) $DR recipe "$_BUILD_DIR/recipes/$r";; esac; $DR cache:rebuild; done
     # Applied twice: the second run must change nothing and not fail.
-    - $DRUSH recipe $_BUILD_DIR/recipes/$RECIPE -y
-    - $DRUSH cache:rebuild
-    - $DRUSH recipe $_BUILD_DIR/recipes/$RECIPE -y
-    - $DRUSH cache:rebuild
+    - $DR recipe $_BUILD_DIR/recipes/$RECIPE
+    - $DR cache:rebuild
+    - $DR recipe $_BUILD_DIR/recipes/$RECIPE
+    - $DR cache:rebuild
   script:
     - chown -R www-data:www-data $_BUILD_DIR
     - service apache2 start
