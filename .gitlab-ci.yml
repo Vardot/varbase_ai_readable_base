@@ -125,11 +125,6 @@ validate:yaml-lint:
     # that is merged and released.
     - composer config repositories.recipe-installer-kit-mr26 vcs https://git.drupalcode.org/issue/recipe_installer_kit-3574343.git
     - composer require --no-update "drupal/recipe_installer_kit:dev-3574343-allow-drush-15-for#45cdcf07b1b6bdd2aeebc19ec7e17b48498dbc70 as 1.0.4"
-    # CI only, temporary: Webshare 2.0.3 lists the options of its Choice
-    # constraints, which Drupal 12 rejects at the site install; resolve it from
-    # MR !21 (#3591919) until that is merged and released.
-    - composer config repositories.webshare-mr21 vcs https://git.drupalcode.org/issue/webshare-3591919.git
-    - composer require --no-update "drupal/webshare:dev-3591919-fix-choice-constraints-in#18af501750b0aa48ef7703195611c4371b47e348 as 2.0.3"
     - composer config minimum-stability dev
     - composer config prefer-stable true
     - composer config allow-plugins true -n
@@ -170,6 +165,8 @@ validate:yaml-lint:
     - $DR cache:rebuild
     - $DR recipe $_BUILD_DIR/recipes/$RECIPE
     - $DR cache:rebuild
+    # On Echo, clear amazee.ai again: applying the recipes re-runs Drupal CMS AI.
+    - if [ "$AI_PROVIDER" = "echoai" ]; then ai_echo_only; fi
   script:
     - chown -R www-data:www-data $_BUILD_DIR
     - service apache2 start
