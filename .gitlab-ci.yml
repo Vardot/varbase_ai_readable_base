@@ -15,7 +15,7 @@ variables:
   # The Drupal Lenient plugin is loaded globally before the first resolve, as
   # in the varbase_project CI: a project plugin loads too late.
   VARBASE_PROJECT_GIT: "https://git.drupalcode.org/project/varbase_project.git"
-  VARBASE_PROJECT_REF: "3638923-switch-to-drupal-12"
+  VARBASE_PROJECT_REF: "11.1.x"
   DRUPAL_CORE: "12.0.1"
   IGNORE_PROJECT_DRUPAL_CORE_VERSION: "1"
   COMPOSER_ALLOW_SUPERUSER: "1"
@@ -63,8 +63,6 @@ validate:yaml-lint:
 # AI module's Echo test provider and skips the scenarios tagged @live-ai.
 .varbase-e2e:
   stage: test
-  # Non-blocking until the 11.1.x tree is merged.
-  allow_failure: true
   needs: []
   image: registry.gitlab.com/drupal-infrastructure/drupalci/drupalci-environments/php-8.5-ubuntu-apache:production
   services:
@@ -127,6 +125,11 @@ validate:yaml-lint:
     # that is merged and released.
     - composer config repositories.recipe-installer-kit-mr26 vcs https://git.drupalcode.org/issue/recipe_installer_kit-3574343.git
     - composer require --no-update "drupal/recipe_installer_kit:dev-3574343-allow-drush-15-for#45cdcf07b1b6bdd2aeebc19ec7e17b48498dbc70 as 1.0.4"
+    # CI only, temporary: Webshare 2.0.3 lists the options of its Choice
+    # constraints, which Drupal 12 rejects at the site install; resolve it from
+    # MR !21 (#3591919) until that is merged and released.
+    - composer config repositories.webshare-mr21 vcs https://git.drupalcode.org/issue/webshare-3591919.git
+    - composer require --no-update "drupal/webshare:dev-3591919-fix-choice-constraints-in#18af501750b0aa48ef7703195611c4371b47e348 as 2.0.3"
     - composer config minimum-stability dev
     - composer config prefer-stable true
     - composer config allow-plugins true -n
@@ -142,6 +145,9 @@ validate:yaml-lint:
     - DR="$_BUILD_DIR/$(composer config bin-dir)/dr"
     - mkdir -p web/sites/default/files && chmod -R 777 web/sites/default/files
     - rm -rf /var/www/html && ln -s $_BUILD_DIR/web /var/www/html
+    # dr builds its request from the globals: without a host, file URLs in the
+    # content a recipe imports come out as "http://:/..." and fail validation.
+    - export HTTP_HOST=default
     - $DR install varbase --password=$LOGIN_PASS --site-name="Varbase AI Readable Base CI" --langcode=en
     # dr install names user 1 "admin".
     - $DEVAL '$u = \Drupal\user\Entity\User::load(1); $u->setUsername($argv[2]); if (!empty($argv[3])) { $u->setEmail($argv[3]); } $u->save();' webmaster
